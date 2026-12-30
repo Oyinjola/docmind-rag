@@ -10,3 +10,4 @@ numpy==2.4.4
 Werkzeug==3.1.8
 psycopg[binary]==3.3.11
 python-dotenv==1.2.5
+pypdfium2==5.16.1
