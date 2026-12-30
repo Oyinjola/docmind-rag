@@ -14,14 +14,19 @@ from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, request, send_file, session
 from werkzeug.exceptions import HTTPException
 
-from docmind import db, store
+from docmind import answering, db, search, store
+from docmind.ai import AIError, OpenAIClient
 from docmind.pdf import PdfError, read_pdf
 
 MAX_UPLOAD_MB = 20
+MAX_QUESTION_CHARS = 500
 
 
-def create_app(database_url: str | None = None, secret_key: str | None = None) -> Flask:
+def create_app(database_url: str | None = None, secret_key: str | None = None,
+               ai=None) -> Flask:
+    """Tests pass their own database, key and stand-in AI."""
     load_dotenv()
+    ai = ai or OpenAIClient()
     secret_key = secret_key or os.getenv("SECRET_KEY")
     if not secret_key:
         raise RuntimeError("SECRET_KEY is not set. See .env.example for how to make one.")
@@ -89,6 +94,54 @@ def create_app(database_url: str | None = None, secret_key: str | None = None) -
             abort(404, "Document not found.")
         return "", 204
 
+    @app.post("/api/questions")
+    def ask():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400, "Send the question as JSON.")
+        question = body.get("question")
+        question = question.replace("\x00", "").strip() if isinstance(question, str) else ""
+        if not question:
+            abort(400, "Type a question first.")
+        if len(question) > MAX_QUESTION_CHARS:
+            abort(400, f"Keep the question under {MAX_QUESTION_CHARS} characters.")
+        method = body.get("method", "hybrid")
+        if method not in search.METHODS:
+            abort(400, f"The search method must be one of: {', '.join(search.METHODS)}.")
+
+        with db.connect(database_url) as conn:
+            user_id = _current_user(conn)
+            ready = [d["id"] for d in store.list_documents(conn, user_id)
+                     if d["status"] == "ready"] if user_id else []
+        if not ready:
+            abort(400, "Upload a PDF before asking a question.")
+        chosen = body.get("document_ids")
+        if chosen is not None:
+            if not isinstance(chosen, list) or not chosen:
+                abort(400, "Choose at least one document.")
+            chosen = {str(c) for c in chosen}
+            if not chosen <= {str(d) for d in ready}:
+                abort(404, "Document not found.")
+            ready = [d for d in ready if str(d) in chosen]
+
+        question_id = answering.ask(lambda: db.connect(database_url), ai, user_id, ready,
+                                    question, method)
+        with db.connect(database_url) as conn:
+            [row] = store.list_questions(conn, user_id, question_id)
+        return jsonify(_question_json(row)), 201
+
+    @app.get("/api/questions")
+    def list_questions():
+        with db.connect(database_url) as conn:
+            user_id = _current_user(conn)
+            rows = store.list_questions(conn, user_id) if user_id else []
+        return jsonify(questions=[_question_json(r) for r in rows])
+
+    @app.errorhandler(AIError)
+    def ai_failed(e):
+        app.logger.error("AI error: %s (%r)", e, e.__cause__)
+        return jsonify(error=str(e)), 502
+
     @app.errorhandler(PdfError)
     def unusable_pdf(e):
         return jsonify(error=str(e)), 422
@@ -134,4 +187,26 @@ def _document_json(doc: dict) -> dict:
         "pages_without_text": doc["pages_without_text"],
         "chunk_count": doc["chunk_count"],
         "created_at": doc["created_at"].isoformat(),
+    }
+
+
+def _question_json(row: dict) -> dict:
+    return {
+        "id": str(row["id"]),
+        "question": row["question"],
+        "answer": row["answer"],
+        "found": row["answer"] != answering.NOT_FOUND,
+        "method": row["retrieval_method"],
+        "model": row["model"],
+        "created_at": row["created_at"].isoformat(),
+        "citations": [{
+            "marker": c["marker"],
+            "document_id": str(c["document_id"]),
+            "filename": c["filename"],
+            "page_number": c["page_number"],
+            "page_width": c["page_width"],
+            "page_height": c["page_height"],
+            "text": c["text"],
+            "rects": c["rects"],
+        } for c in row["citations"]],
     }

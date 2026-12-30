@@ -1,6 +1,6 @@
-"""Save and load documents.
+"""Save and load documents, questions and answers.
 
-Every function that touches a document needs a user_id and filters by it, so one
+Every function here that reads or changes something needs a user_id and filters by it, so one
 user can never see or delete another user's files.
 """
 
@@ -108,3 +108,59 @@ def delete_document(conn: psycopg.Connection, user_id: UUID, document_id: UUID) 
     return conn.execute(
         "DELETE FROM documents WHERE id = %s AND user_id = %s", (document_id, user_id)
     ).rowcount == 1
+
+
+# ── Questions and answers ────────────────────────────────────────────────────
+
+def save_answer(conn: psycopg.Connection, user_id: UUID, document_ids: list[UUID],
+                question: str, text: str, model: str, method: str,
+                passages: list[dict]) -> UUID:
+    """Save a question with its answer. passages[0] is marker [1], and so on.
+    Returns the question's id."""
+    with conn.transaction(), conn.cursor() as cur:
+        question_id = cur.execute(
+            "INSERT INTO questions (user_id, text) VALUES (%s, %s) RETURNING id",
+            (user_id, question)).fetchone()["id"]
+        cur.executemany(
+            "INSERT INTO question_documents (question_id, document_id, user_id)"
+            " VALUES (%s, %s, %s)", [(question_id, d, user_id) for d in document_ids])
+        answer_id = cur.execute(
+            "INSERT INTO answers (user_id, question_id, text, model, retrieval_method)"
+            " VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (user_id, question_id, text, model, method)).fetchone()["id"]
+        for marker, p in enumerate(passages, 1):
+            # The same words cited twice share one passage.
+            passage_id = cur.execute(
+                "INSERT INTO passages (user_id, document_id, page_number, char_start,"
+                " char_end, text, rects) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+                " ON CONFLICT (document_id, page_number, char_start, char_end)"
+                " DO UPDATE SET rects = EXCLUDED.rects RETURNING id",
+                (user_id, p["document_id"], p["page_number"], p["char_start"],
+                 p["char_end"], p["text"], Jsonb(p["rects"]))).fetchone()["id"]
+            cur.execute(
+                "INSERT INTO citations (answer_id, marker, user_id, passage_id)"
+                " VALUES (%s, %s, %s, %s)", (answer_id, marker, user_id, passage_id))
+    return question_id
+
+
+def list_questions(conn: psycopg.Connection, user_id: UUID,
+                   question_id: UUID | None = None) -> list[dict]:
+    """This user's questions with their answers and citations, oldest first.
+    Give question_id to get just that one."""
+    rows = conn.execute(
+        "SELECT q.id, q.text AS question, q.created_at, a.id AS answer_id,"
+        " a.text AS answer, a.model, a.retrieval_method"
+        " FROM questions q JOIN answers a ON a.question_id = q.id"
+        " WHERE q.user_id = %(user)s AND (%(id)s::uuid IS NULL OR q.id = %(id)s)"
+        " ORDER BY q.created_at, q.id", {"user": user_id, "id": question_id}).fetchall()
+    citations = conn.execute(
+        "SELECT c.answer_id, c.marker, p.document_id, d.filename, p.page_number,"
+        " p.text, p.rects, pg.width AS page_width, pg.height AS page_height"
+        " FROM citations c JOIN passages p ON p.id = c.passage_id"
+        " JOIN documents d ON d.id = p.document_id"
+        " JOIN pages pg ON pg.document_id = p.document_id AND pg.page_number = p.page_number"
+        " WHERE c.user_id = %s AND c.answer_id = ANY(%s) ORDER BY c.marker",
+        (user_id, [r["answer_id"] for r in rows])).fetchall()
+    for row in rows:
+        row["citations"] = [c for c in citations if c["answer_id"] == row["answer_id"]]
+    return rows

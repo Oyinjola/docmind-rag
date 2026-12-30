@@ -29,6 +29,7 @@ class Page:
 
 
 def read_pdf(data: bytes) -> list[Page]:
+    """Read every page. Raises PdfError if the PDF can't be used."""
     if b"%PDF-" not in data[:1024]:
         raise PdfError("This file isn't a PDF.")
     with _LOCK:
@@ -49,6 +50,16 @@ def read_pdf(data: bytes) -> list[Page]:
         raise PdfError("No text found in this PDF. It may be a scan, which DocMind"
                        " can't read yet.")
     return pages
+
+
+def read_pdf_page(data: bytes, number: int) -> Page:
+    """Read one page of a PDF that read_pdf has already accepted."""
+    with _LOCK:
+        doc = pdfium.PdfDocument(data)
+        try:
+            return _read_page(doc, number - 1)
+        finally:
+            doc.close()
 
 
 def _read_page(doc: pdfium.PdfDocument, index: int) -> Page:
