@@ -63,7 +63,7 @@ export default function Documents({ documents, loaded, onUpload, onDelete, onOpe
         ) : (
           <>
             <strong>Upload a PDF</strong> or drop one here
-            <small>Up to 20 MB</small>
+            <small>Up to 20 MB and 300 pages</small>
           </>
         )}
       </label>

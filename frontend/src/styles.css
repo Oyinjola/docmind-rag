@@ -23,6 +23,7 @@ body {
 }
 
 button,
+input,
 textarea {
   font: inherit;
   color: inherit;
@@ -110,6 +111,51 @@ main {
 .hint {
   color: var(--muted);
   font-size: 13px;
+}
+
+/* ── Login ── */
+.login {
+  max-width: 340px;
+  margin: 18vh auto 0;
+  padding: 28px;
+  display: grid;
+  gap: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: 12px;
+}
+
+.login h1 {
+  color: var(--text);
+  font-size: 22px;
+}
+
+.login h1 span {
+  color: var(--accent);
+}
+
+.login label {
+  font-weight: 500;
+}
+
+.login input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+}
+
+.login button {
+  background: var(--accent);
+  color: white;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 20px;
+  font-weight: 600;
 }
 
 /* ── Documents ── */

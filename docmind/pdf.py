@@ -28,7 +28,7 @@ class Page:
     boxes: list[Box | None]  # one per character of text; None for whitespace
 
 
-def read_pdf(data: bytes) -> list[Page]:
+def read_pdf(data: bytes, max_pages: int | None = None) -> list[Page]:
     """Read every page. Raises PdfError if the PDF can't be used."""
     if b"%PDF-" not in data[:1024]:
         raise PdfError("This file isn't a PDF.")
@@ -41,6 +41,8 @@ def read_pdf(data: bytes) -> list[Page]:
                                " and upload it again.") from e
             raise PdfError("This PDF is damaged and can't be opened.") from e
         try:
+            if max_pages and len(doc) > max_pages:
+                raise PdfError(f"This PDF has {len(doc)} pages. The limit is {max_pages}.")
             pages = [_read_page(doc, i) for i in range(len(doc))]
         except pdfium.PdfiumError as e:
             raise PdfError("This PDF is damaged and can't be read.") from e

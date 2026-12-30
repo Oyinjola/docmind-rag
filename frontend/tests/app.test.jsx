@@ -176,3 +176,30 @@ test('document names and answers are shown as plain text, never as HTML', async 
   expect(await screen.findAllByText(nasty)).toHaveLength(2)
   expect(document.querySelector('img')).toBeNull()
 })
+
+const LOCKED = [401, { error: 'Enter the passcode to use DocMind.' }]
+
+test('the passcode is asked for first, and a wrong one is refused', async () => {
+  const unlocked = server
+  server = { 'GET /api/documents': LOCKED, 'GET /api/questions': LOCKED }
+  server['POST /api/login'] = [403, { error: "That passcode isn't right." }]
+  render(<App />)
+  const box = await screen.findByLabelText('Passcode')
+  expect(screen.queryByLabelText('Your question')).toBeNull()
+  await userEvent.type(box, 'wrong{Enter}')
+  expect((await screen.findByRole('alert')).textContent).toBe("That passcode isn't right.")
+
+  server = { ...unlocked, 'POST /api/login': [204] }
+  await userEvent.clear(box)
+  await userEvent.type(box, 'right one{Enter}')
+  expect(await screen.findByText('biology.pdf')).toBeTruthy()
+  const [, sent] = fetch.mock.calls.findLast(([path]) => path === '/api/login')
+  expect(JSON.parse(sent.body)).toEqual({ passcode: 'right one' })
+})
+
+test('if the passcode changes while you are using the page, it asks again', async () => {
+  server['POST /api/questions'] = LOCKED
+  render(<App />)
+  await ask('Why?')
+  expect(await screen.findByLabelText('Passcode')).toBeTruthy()
+})

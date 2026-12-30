@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import * as api from './api.js'
 import Chat from './Chat.jsx'
 import Documents from './Documents.jsx'
+import Login from './Login.jsx'
 import PdfViewer from './PdfViewer.jsx'
 
 export default function App() {
   const [documents, setDocuments] = useState([])
   const [questions, setQuestions] = useState([])
-  const [status, setStatus] = useState('loading') // loading, ready or an error message
+  const [status, setStatus] = useState('loading') // loading, locked, ready or an error message
   // What the PDF panel shows: { documentId, filename, page, citation }
   const [viewing, setViewing] = useState(null)
 
@@ -19,7 +20,17 @@ export default function App() {
       setQuestions(asked)
       setStatus('ready')
     } catch (error) {
-      setStatus(error.message)
+      setStatus(error instanceof api.LoginNeeded ? 'locked' : error.message)
+    }
+  }
+
+  // Runs a call to the server, going back to the login screen if it asks for one.
+  async function unlessLocked(call) {
+    try {
+      return await call
+    } catch (error) {
+      if (error instanceof api.LoginNeeded) setStatus('locked')
+      throw error
     }
   }
 
@@ -28,14 +39,14 @@ export default function App() {
   }, [])
 
   async function upload(file) {
-    const { document, created } = await api.uploadDocument(file)
+    const { document, created } = await unlessLocked(api.uploadDocument(file))
     // Shown only now, after the server has confirmed it's saved.
     if (created) setDocuments((docs) => [document, ...docs])
     return { document, created }
   }
 
   async function remove(document) {
-    await api.deleteDocument(document.id)
+    await unlessLocked(api.deleteDocument(document.id))
     setDocuments((docs) => docs.filter((d) => d.id !== document.id))
     setViewing((v) => (v?.documentId === document.id ? null : v))
     // Its citations went with it.
@@ -48,9 +59,11 @@ export default function App() {
   }
 
   async function ask(question) {
-    const answered = await api.askQuestion(question)
+    const answered = await unlessLocked(api.askQuestion(question))
     setQuestions((asked) => [...asked, answered])
   }
+
+  if (status === 'locked') return <Login onLogin={load} />
 
   return (
     <div className={viewing ? 'app viewing' : 'app'}>

@@ -33,3 +33,16 @@ def conn(test_url):
     yield connection
     connection.rollback()
     connection.close()
+
+
+PASSCODE = "test-passcode"
+
+
+@pytest.fixture
+def visitor():
+    """Makes a browser that has already entered the passcode."""
+    def make(app):
+        client = app.test_client()
+        assert client.post("/api/login", json={"passcode": PASSCODE}).status_code == 204
+        return client
+    return make

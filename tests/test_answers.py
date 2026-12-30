@@ -1,6 +1,7 @@
 """Tests for search, cited answers and OpenAI errors. None of them call OpenAI."""
 
 import json
+from contextlib import contextmanager
 from io import BytesIO
 
 import httpx2
@@ -57,14 +58,14 @@ def ai():
 
 @pytest.fixture
 def app(test_url, ai):
-    yield create_app(test_url, secret_key="test", ai=ai)
+    yield create_app(test_url, secret_key="test", passcode="test-passcode", ai=ai)
     with db.connect(test_url) as conn:
         conn.execute("DELETE FROM users")
 
 
 @pytest.fixture
-def client(app):
-    return app.test_client()
+def client(app, visitor):
+    return visitor(app)
 
 
 def upload(client, data=BIOLOGY, name="biology.pdf"):
@@ -132,12 +133,12 @@ def test_not_found_is_said_plainly(client):
     assert (body["answer"], body["found"], body["citations"]) == (NOT_FOUND, False, [])
 
 
-def test_questions_are_saved_for_this_user_only(app, client, ai):
+def test_questions_are_saved_for_this_user_only(app, client, ai, visitor):
     upload(client)
     ai.will_say(("Yes.", [("Cells", "Cells make energy.")]))
     first, second = ask(client).json, ask(client, "Again?").json
     assert client.get("/api/questions").json["questions"] == [first, second]
-    stranger = app.test_client()
+    stranger = visitor(app)
     upload(stranger)
     assert stranger.get("/api/questions").json["questions"] == []
 
@@ -152,6 +153,7 @@ def test_failure_is_an_error_not_an_answer(client, ai):
 
 @pytest.mark.parametrize("body, message", [
     ({"question": "  "}, "Type a question"), ({"question": 5}, "Type a question"),
+    ({"question": "\x00\ud800"}, "Type a question"),
     ({"question": "x" * 501}, "under 500"), ({"question": "x", "method": "magic"}, "one of"),
     ({"question": "x", "document_ids": []}, "at least one"), ([], "JSON"),
 ])
@@ -190,12 +192,12 @@ def test_chunks_are_embedded_only_once(client, ai):
     assert len(ai.embedded) == 4  # just the question
 
 
-def test_search_stays_inside_chosen_documents_and_this_user(app, client, ai):
+def test_search_stays_inside_chosen_documents_and_this_user(app, client, ai, visitor):
     upload(client)
     history = upload(client, HISTORY, "history.pdf")
     ask(client, "cells and plants", document_ids=[history])
     assert len(ai.sources) == 1 and "printing" in ai.sources[0]
-    stranger = app.test_client()
+    stranger = visitor(app)
     upload(stranger, make_pdf(["Rocks are hard."]))
     for method in ("tfidf", "embedding", "hybrid"):
         ask(stranger, "rocks, cells and plants", method=method)
@@ -216,12 +218,19 @@ def test_find_quote(quote, expected):
 
 # ── Talking to OpenAI ───────────────────────────────────────────────────────
 
-def openai_that_replies(status, body, seen=None):
+class NoLimit:
+    """A budget that allows everything. The real one is tested in test_limits.py."""
+    @contextmanager
+    def spend(self, *_):
+        yield lambda *_: None
+
+
+def openai_that_replies(status, body, seen=None, budget=None):
     def handle(request):
         if seen is not None:
             seen.append(json.loads(request.content))
         return httpx2.Response(status, json=body)
-    return OpenAIClient(openai.OpenAI(
+    return OpenAIClient(budget or NoLimit(), openai.OpenAI(
         api_key="test", max_retries=0,
         http_client=httpx2.Client(transport=httpx2.MockTransport(handle))))
 
@@ -262,4 +271,4 @@ def test_openai_errors_get_a_clear_message(status, code, message):
 def test_missing_key(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "")
     with pytest.raises(AIError, match="isn't set up"):
-        OpenAIClient().embed(["text"])
+        OpenAIClient(NoLimit()).embed(["text"])

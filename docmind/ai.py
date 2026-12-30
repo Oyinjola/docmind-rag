@@ -5,6 +5,8 @@ import os
 import openai
 from pydantic import BaseModel
 
+from docmind.budget import Budget
+
 EMBEDDING_MODEL = "text-embedding-3-small"  # must return 1536 numbers, like the table
 DEFAULT_ANSWER_MODEL = "gpt-6-luna"
 MAX_OUTPUT_TOKENS = 4000  # limits what one answer can cost
@@ -48,7 +50,8 @@ class AIError(Exception):
 
 
 class OpenAIClient:
-    def __init__(self, client: openai.OpenAI | None = None):
+    def __init__(self, budget: Budget, client: openai.OpenAI | None = None):
+        self._budget = budget
         self.answer_model = os.getenv("ANSWER_MODEL") or DEFAULT_ANSWER_MODEL
         self._given_client = client
 
@@ -57,7 +60,8 @@ class OpenAIClient:
             return self._given_client
         if not os.getenv("OPENAI_API_KEY"):
             raise AIError("The OpenAI key isn't set up yet, so DocMind can't answer.")
-        self._given_client = openai.OpenAI(timeout=60, max_retries=1)
+        self._given_client = openai.OpenAI(
+            timeout=60, max_retries=0)  # a hidden retry could be charged twice
         return self._given_client
 
     def embed(self, texts: list[str]) -> list[list[float]]:
@@ -66,7 +70,10 @@ class OpenAIClient:
         for i in range(0, len(texts), _EMBED_BATCH):
             batch = [t[:_EMBED_MAX_CHARS] for t in texts[i:i + _EMBED_BATCH]]
             try:
-                reply = self._client().embeddings.create(model=EMBEDDING_MODEL, input=batch)
+                client = self._client()
+                with self._budget.spend(EMBEDDING_MODEL, _most_tokens(*batch)) as used:
+                    reply = client.embeddings.create(model=EMBEDDING_MODEL, input=batch)
+                    used(reply.usage.prompt_tokens)
             except openai.OpenAIError as e:
                 raise _friendly(e) from e
             vectors += [d.embedding for d in sorted(reply.data, key=lambda d: d.index)]
@@ -74,15 +81,21 @@ class OpenAIClient:
 
     def answer(self, question: str, sources: list[str]) -> Draft:
         numbered = "\n\n".join(f"[Source {i}]\n{text}" for i, text in enumerate(sources, 1))
+        prompt = f"{numbered}\n\nQuestion: {question}"
         try:
-            reply = self._client().responses.parse(
-                model=self.answer_model,
-                instructions=INSTRUCTIONS,
-                input=f"{numbered}\n\nQuestion: {question}",
-                text_format=Draft,
-                max_output_tokens=MAX_OUTPUT_TOKENS,
-                store=False,  # don't keep a copy of the user's text at OpenAI
-            )
+            client = self._client()
+            with self._budget.spend(self.answer_model, _most_tokens(INSTRUCTIONS, prompt),
+                                    MAX_OUTPUT_TOKENS) as used:
+                reply = client.responses.parse(
+                    model=self.answer_model,
+                    instructions=INSTRUCTIONS,
+                    input=prompt,
+                    text_format=Draft,
+                    max_output_tokens=MAX_OUTPUT_TOKENS,
+                    store=False,  # don't keep a copy of the user's text at OpenAI
+                )
+                if reply.usage:
+                    used(reply.usage.input_tokens, reply.usage.output_tokens)
         except openai.OpenAIError as e:
             raise _friendly(e) from e
         except ValueError as e:  # the reply was cut off or didn't fit the format
@@ -90,6 +103,12 @@ class OpenAIClient:
         if reply.output_parsed is None:
             raise AIError("OpenAI didn't answer this question. Try rewording it.")
         return reply.output_parsed
+
+
+def _most_tokens(*texts: str) -> int:
+    """More tokens than these texts could ever be. A token is at least one byte, and
+    1,000 is added for the answer format sent along with them."""
+    return sum(len(t.encode()) for t in texts) + 1000
 
 
 def _friendly(e: openai.OpenAIError) -> AIError:

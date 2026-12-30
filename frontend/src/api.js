@@ -1,6 +1,9 @@
 // Every call to the server goes through request(), which throws an Error with a
 // message fit to show the user. Nothing here ever pretends a failed call worked.
 
+/** Thrown when the passcode hasn't been entered, or has changed. */
+export class LoginNeeded extends Error {}
+
 const UNREACHABLE = "Can't reach the DocMind server. Nothing was saved."
 
 async function request(path, options) {
@@ -17,9 +20,19 @@ async function request(path, options) {
   } catch {
     throw new Error(UNREACHABLE) // not from our server, which always sends JSON
   }
+  if (response.status === 401) throw new LoginNeeded(body.error)
   if (!response.ok) throw new Error(body.error || 'Something went wrong. Please try again.')
   return body
 }
+
+const postJson = (path, body) =>
+  request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+export const logIn = (passcode) => postJson('/api/login', { passcode })
 
 export const fileUrl = (documentId) => `/api/documents/${documentId}/file`
 
@@ -34,9 +47,4 @@ export function uploadDocument(file) {
 
 export const deleteDocument = (id) => request(`/api/documents/${id}`, { method: 'DELETE' })
 
-export const askQuestion = (question) =>
-  request('/api/questions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
-  })
+export const askQuestion = (question) => postJson('/api/questions', { question })

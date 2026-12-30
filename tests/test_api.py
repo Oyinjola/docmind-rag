@@ -13,14 +13,14 @@ PDF = make_pdf(["Cells make energy.", "Mitochondria do this."], ["Plants use sun
 
 @pytest.fixture
 def app(test_url):
-    yield create_app(test_url, secret_key="test")
+    yield create_app(test_url, secret_key="test", passcode="test-passcode")
     with db.connect(test_url) as conn:
         conn.execute("DELETE FROM users")
 
 
 @pytest.fixture
-def client(app):
-    return app.test_client()
+def client(app, visitor):
+    return visitor(app)
 
 
 def upload(client, data=PDF, name="biology.pdf"):
@@ -72,7 +72,7 @@ def test_uploading_the_same_file_again_returns_the_first(client):
 def test_unusable_file_is_refused_and_nothing_is_saved(client, test_url):
     response = upload(client, b"not a pdf", "notes.pdf")
     assert response.status_code == 422 and "isn't a PDF" in response.json["error"]
-    assert count(test_url, "documents") == count(test_url, "users") == 0
+    assert count(test_url, "documents") == count(test_url, "document_files") == 0
 
 
 def test_missing_and_oversized_files(client):
@@ -81,9 +81,9 @@ def test_missing_and_oversized_files(client):
     assert response.status_code == 413 and "20 MB" in response.json["error"]
 
 
-def test_other_visitors_cannot_reach_your_documents(app, client):
+def test_other_visitors_cannot_reach_your_documents(app, client, visitor):
     url = f"/api/documents/{upload(client).json['document']['id']}"
-    stranger = app.test_client()
+    stranger = visitor(app)
     upload(stranger, make_pdf(["Something else."]))
     assert len(stranger.get("/api/documents").json["documents"]) == 1
     assert stranger.get(url).status_code == 404
@@ -93,16 +93,13 @@ def test_other_visitors_cannot_reach_your_documents(app, client):
 
 
 def test_forged_cookie_is_ignored(app, client, test_url):
-    upload(client)
-    with db.connect(test_url) as conn:
-        user = conn.execute("SELECT id FROM users").fetchone()["id"]
-    forger = create_app(test_url, secret_key="wrong").test_client()
-    with forger.session_transaction() as s:
-        s["user_id"] = str(user)
-    cookie = forger.get_cookie("session").value
+    """A cookie copied word for word, but signed with the wrong key, gets nobody in."""
+    forger = create_app(test_url, secret_key="wrong", passcode="test-passcode").test_client()
+    with client.session_transaction() as real, forger.session_transaction() as fake:
+        fake.update(real)
     attacker = app.test_client()
-    attacker.set_cookie("session", cookie)
-    assert attacker.get("/api/documents").json["documents"] == []
+    attacker.set_cookie("session", forger.get_cookie("session").value)
+    assert attacker.get("/api/documents").status_code == 401
 
 
 def test_delete(client):
@@ -113,22 +110,24 @@ def test_delete(client):
 
 def test_documents_are_still_there_after_an_app_restart(client, test_url):
     upload(client)
-    restarted = create_app(test_url, secret_key="test").test_client()
+    restarted = create_app(test_url, secret_key="test", passcode="test-passcode").test_client()
     restarted.set_cookie("session", client.get_cookie("session").value)
     assert len(restarted.get("/api/documents").json["documents"]) == 1
 
 
-def test_never_reports_success_when_the_database_is_down():
-    app = create_app("postgresql://x:x@127.0.0.1:1/x", secret_key="test")
-    response = upload(app.test_client())
+def test_never_reports_success_when_the_database_is_down(client):
+    down = create_app("postgresql://x:x@127.0.0.1:1/x", secret_key="test",
+                      passcode="test-passcode").test_client()
+    down.set_cookie("session", client.get_cookie("session").value)
+    response = upload(down)
     assert response.status_code == 503 and "document" not in response.json
 
 
-def test_old_cookie_after_a_database_reset_gets_a_new_user(client, test_url):
-    upload(client)
+def test_after_a_database_reset_you_log_in_again(client, test_url):
     with db.connect(test_url) as conn:
         conn.execute("DELETE FROM users")
-    assert client.get("/api/documents").json["documents"] == []
+    assert upload(client).status_code == 401
+    client.post("/api/login", json={"passcode": "test-passcode"})
     assert upload(client).status_code == 201
 
 

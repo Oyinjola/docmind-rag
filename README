@@ -24,7 +24,7 @@ copy .env.example .env
 npm install --prefix frontend
 ```
 
-Open `.env` and fill in `OPENAI_API_KEY` and `SECRET_KEY`. The file explains where to get each one.
+Open `.env` and fill in `OPENAI_API_KEY`, `SECRET_KEY` and `PASSCODE`. The file explains each one.
 
 **Start it:**
 
@@ -42,6 +42,19 @@ npm run dev --prefix frontend
 
 Then open http://localhost:5173.
 
+## Limits
+
+| Limit | Default | Change it in |
+|---|---|---|
+| OpenAI spending per month | $5 | `MONTHLY_BUDGET_USD` in `.env` |
+| Space for everyone's PDFs | 300 MB | `MAX_STORAGE_MB` in `.env` |
+| PDF size | 20 MB and 300 pages | `docmind/limits.py` |
+| Documents per person | 20 | `docmind/limits.py` |
+| Per person per hour | 20 uploads, 30 questions | `docmind/limits.py` |
+| Wrong passcodes | 30 in 15 minutes, everyone together | `docmind/limits.py` |
+
+Every OpenAI call is counted at its highest possible cost before it's made, and refused if that doesn't fit in what's left. To see this month's spending, run `venv\Scripts\python -m docmind.budget`.
+
 ## Tests
 
 The tests never call OpenAI. The first command needs the database running, and uses a separate test database.
@@ -58,6 +71,7 @@ npm test --prefix frontend
 | `docmind/api.py` | The web API |
 | `docmind/pdf.py`, `docmind/chunking.py` | Read PDFs and split them, keeping positions |
 | `docmind/search.py`, `docmind/answering.py`, `docmind/ai.py` | Search, write answers and check quotes |
+| `docmind/limits.py`, `docmind/budget.py` | Usage limits and the spending cap |
 | `docmind/store.py`, `docmind/db.py`, `docmind/migrations/` | The database |
 | `frontend/` | The React page |
 | `rag_engine.py` | The original TF-IDF code, used as the search baseline |
