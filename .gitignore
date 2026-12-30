@@ -1,0 +1,20 @@
+# Secrets: never commit real keys. .env.example (no real values) is allowed.
+.env
+.env.*
+!.env.example
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / React
+node_modules/
+dist/
+
+# Editor and OS leftovers
+*~
+.DS_Store
+Thumbs.db
