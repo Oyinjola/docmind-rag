@@ -1,0 +1,24 @@
+# Tells Render how to run DocMind. See "Put it online" in the README.
+services:
+  - type: web
+    name: docmind-app
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /healthz
+    envVars:
+      # Render asks for these three when you create the service.
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: PASSCODE
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: HTTPS_ONLY
+        value: "1"
+      - key: MONTHLY_BUDGET_USD
+        value: "5"
+      - key: MAX_STORAGE_MB
+        value: "300"

@@ -236,3 +236,39 @@ def test_bad_monthly_limit_stops_the_app(monkeypatch, value):
     monkeypatch.setenv("MONTHLY_BUDGET_USD", value)
     with pytest.raises(RuntimeError, match="MONTHLY_BUDGET_USD"):
         monthly_limit()
+
+
+# ── Running online ──────────────────────────────────────────────────────────
+
+def test_too_many_pages_in_total(app, monkeypatch):
+    monkeypatch.setattr(limits, "MAX_TOTAL_PAGES", 3)
+    client = app.test_client()
+    log_in(client)
+    assert upload(client, "one", pages=2).status_code == 201
+    refused = upload(client, "two", pages=2)
+    assert refused.status_code == 429 and "3 pages in total" in refused.json["error"]
+    assert len(client.get("/api/documents").json["documents"]) == 1
+
+
+def test_health_check_needs_no_passcode_or_database():
+    app = create_app("postgresql://x:x@127.0.0.1:1/x", secret_key="test", passcode=PASSCODE,
+                     ai=FakeAI())
+    assert app.test_client().get("/healthz").data == b"ok"
+
+
+def test_serves_the_page_with_security_headers(test_url, tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("the page")
+    monkeypatch.setattr("docmind.api.FRONTEND", tmp_path)
+    client = create_app(test_url, secret_key="test", passcode=PASSCODE, ai=FakeAI()).test_client()
+    response = client.get("/")
+    assert response.data == b"the page"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert client.get("/../.env").status_code == 404
+
+
+@pytest.mark.parametrize("https_only", ["1", ""])
+def test_cookie_is_https_only_online(test_url, monkeypatch, https_only):
+    monkeypatch.setenv("HTTPS_ONLY", https_only)
+    app = create_app(test_url, secret_key="test", passcode=PASSCODE, ai=FakeAI())
+    cookie = log_in(app.test_client()).headers["Set-Cookie"]
+    assert ("Secure" in cookie) == bool(https_only) and "HttpOnly" in cookie

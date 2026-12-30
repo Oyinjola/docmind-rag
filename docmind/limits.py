@@ -7,6 +7,7 @@ import psycopg
 MAX_UPLOAD_MB = 20
 MAX_PAGES = 300
 MAX_DOCUMENTS = 20  # per user
+MAX_TOTAL_PAGES = 600  # per user; word search loads all of a user's text into memory
 MAX_QUESTION_CHARS = 500
 
 # (how many, in how many minutes)
@@ -48,6 +49,11 @@ def check_storage(conn: psycopg.Connection, user_id: UUID, max_storage_mb: int) 
                          (user_id,)).fetchone()["n"]
     if count > MAX_DOCUMENTS:
         raise LimitError(f"You can keep up to {MAX_DOCUMENTS} documents. Delete one first.")
+    pages = conn.execute("SELECT count(*) AS n FROM pages WHERE user_id = %s",
+                         (user_id,)).fetchone()["n"]
+    if pages > MAX_TOTAL_PAGES:
+        raise LimitError(f"You can keep up to {MAX_TOTAL_PAGES} pages in total."
+                         " Delete a document first.")
     total = conn.execute("SELECT coalesce(sum(octet_length(data)), 0) AS n"
                          " FROM document_files").fetchone()["n"]
     if total > max_storage_mb * 1024 * 1024:

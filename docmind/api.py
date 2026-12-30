@@ -7,8 +7,10 @@ import hashlib
 import hmac
 import os
 import re
+import threading
 from datetime import timedelta
 from io import BytesIO
+from pathlib import Path
 from uuid import UUID
 
 import psycopg
@@ -23,6 +25,13 @@ from docmind.limits import MAX_PAGES, MAX_QUESTION_CHARS, MAX_UPLOAD_MB, LimitEr
 from docmind.pdf import PdfError, read_pdf
 
 MIN_PASSCODE_CHARS = 8
+
+# The built React page. It only exists after `npm run build`; during development
+# the page has its own server instead.
+FRONTEND = Path(__file__).parent.parent / "frontend" / "dist"
+
+# Big PDFs use a lot of memory, so they're read one at a time.
+_UPLOADING = threading.Lock()
 
 
 def create_app(database_url: str | None = None, secret_key: str | None = None,
@@ -46,13 +55,30 @@ def create_app(database_url: str | None = None, secret_key: str | None = None,
     # passcode, and changing the passcode logs everyone out.
     pass_id = hmac.new(secret_key.encode(), passcode.encode(), hashlib.sha256).hexdigest()
 
-    app = Flask(__name__)
+    app = Flask(__name__, static_folder=FRONTEND, static_url_path="")
     app.config.update(
         SECRET_KEY=secret_key,
         MAX_CONTENT_LENGTH=MAX_UPLOAD_MB * 1024 * 1024,
         PERMANENT_SESSION_LIFETIME=timedelta(days=365),
         SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.getenv("HTTPS_ONLY") == "1",
     )
+
+    @app.get("/")
+    def page():
+        return app.send_static_file("index.html")
+
+    @app.get("/healthz")
+    def healthy():
+        """For the host to check the app is up. Leaves the database asleep."""
+        return "ok"
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"  # other sites can't embed the page
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
 
     @app.before_request
     def require_login():
@@ -101,12 +127,12 @@ def create_app(database_url: str | None = None, secret_key: str | None = None,
                                "You've uploaded a lot this hour. Try again later.", g.user_id)
         # One transaction for the whole upload: an error anywhere in this block undoes
         # everything, so a document is never half saved.
-        with connect() as conn, conn.transaction():
+        with _UPLOADING, connect() as conn, conn.transaction():
             doc, created = store.create_document(conn, g.user_id, _clean_name(file.filename),
                                                  data)
             if created:
-                limits.check_storage(conn, g.user_id, max_storage_mb)
                 doc = store.save_pages(conn, g.user_id, doc["id"], read_pdf(data, MAX_PAGES))
+                limits.check_storage(conn, g.user_id, max_storage_mb)
         # Only reached once the database has confirmed the save.
         return jsonify(document=_document_json(doc), created=created), 201 if created else 200
 
@@ -131,7 +157,6 @@ def create_app(database_url: str | None = None, secret_key: str | None = None,
         if data is None:
             abort(404, "Document not found.")
         response = send_file(BytesIO(data), mimetype="application/pdf")
-        response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "private, no-store"
         return response
 

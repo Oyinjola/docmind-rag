@@ -28,7 +28,7 @@ def connect(url: str | None = None) -> psycopg.Connection:
     """Open a connection. `with connect() as conn:` saves on success, and undoes
     everything if an error happens inside the block."""
     return psycopg.connect(url or database_url(), row_factory=dict_row,
-                           connect_timeout=5)
+                           connect_timeout=15)  # a sleeping host takes a moment
 
 
 def migrate(conn: psycopg.Connection) -> list[str]:

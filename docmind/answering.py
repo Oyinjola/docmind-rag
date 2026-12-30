@@ -12,6 +12,7 @@ from docmind.ai import AIError, Draft
 from docmind.pdf import highlight_rects, read_pdf_page
 
 TOP_K = 8
+EMBED_BATCH = 100
 NOT_FOUND = "I couldn't find that in your documents."
 
 Connect = Callable[[], AbstractContextManager[psycopg.Connection]]
@@ -43,10 +44,12 @@ def _embed_new_chunks(connect: Connect, ai, user_id: UUID, document_ids: list[UU
     """Each chunk is embedded once, the first time a question needs it."""
     with connect() as conn:
         missing = search.chunks_without_embeddings(conn, user_id, document_ids)
-    if missing:
-        vectors = ai.embed([c["text"] for c in missing])
+    # Saved in batches to use little memory, and so a failure keeps what's done.
+    for i in range(0, len(missing), EMBED_BATCH):
+        batch = missing[i:i + EMBED_BATCH]
+        vectors = ai.embed([c["text"] for c in batch])
         with connect() as conn:
-            search.save_embeddings(conn, [c["id"] for c in missing], vectors)
+            search.save_embeddings(conn, [c["id"] for c in batch], vectors)
 
 
 def _check(conn, user_id: UUID, draft: Draft, chunks: list[dict]) -> tuple[str, list[dict]]:

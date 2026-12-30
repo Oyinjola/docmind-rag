@@ -42,14 +42,28 @@ npm run dev --prefix frontend
 
 Then open http://localhost:5173.
 
+## Put it online
+
+This uses the free plans of [Neon](https://neon.com) for the database and [Render](https://render.com) for the app.
+
+1. **Database:** in Neon, create a project in AWS US East 1 (N. Virginia). Click **Connect**, turn **Connection pooling** off, and copy the connection string.
+2. **App:** in Render, choose **New > Blueprint** and pick this repository. `render.yaml` holds the settings.
+3. **Secrets:** Render asks for three values:
+   - `DATABASE_URL`: the string from Neon
+   - `OPENAI_API_KEY`: your OpenAI key
+   - `PASSCODE`: what people type to get in, at least 8 characters
+4. Open the address Render gives you and enter the passcode.
+
+Render redeploys whenever `main` changes. The free app sleeps after 15 minutes without visitors, so the first visit after that takes about a minute.
+
 ## Limits
 
 | Limit | Default | Change it in |
 |---|---|---|
-| OpenAI spending per month | $5 | `MONTHLY_BUDGET_USD` in `.env` |
-| Space for everyone's PDFs | 300 MB | `MAX_STORAGE_MB` in `.env` |
+| OpenAI spending per month | $5 | `MONTHLY_BUDGET_USD` in `.env`, or in Render |
+| Space for everyone's PDFs | 300 MB | `MAX_STORAGE_MB` in `.env`, or in Render |
 | PDF size | 20 MB and 300 pages | `docmind/limits.py` |
-| Documents per person | 20 | `docmind/limits.py` |
+| Documents per person | 20, with 600 pages in total | `docmind/limits.py` |
 | Per person per hour | 20 uploads, 30 questions | `docmind/limits.py` |
 | Wrong passcodes | 30 in 15 minutes, everyone together | `docmind/limits.py` |
 
@@ -74,6 +88,7 @@ npm test --prefix frontend
 | `docmind/limits.py`, `docmind/budget.py` | Usage limits and the spending cap |
 | `docmind/store.py`, `docmind/db.py`, `docmind/migrations/` | The database |
 | `frontend/` | The React page |
+| `Dockerfile`, `render.yaml` | Run it online |
 | `rag_engine.py` | The original TF-IDF code, used as the search baseline |
 | `app.py`, `index.html` | The original version of the app |
 

@@ -11,7 +11,6 @@ EMBEDDING_MODEL = "text-embedding-3-small"  # must return 1536 numbers, like the
 DEFAULT_ANSWER_MODEL = "gpt-6-luna"
 MAX_OUTPUT_TOKENS = 4000  # limits what one answer can cost
 
-_EMBED_BATCH = 100
 _EMBED_MAX_CHARS = 2000  # a normal chunk is well under this
 
 INSTRUCTIONS = """\
@@ -65,19 +64,17 @@ class OpenAIClient:
         return self._given_client
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        """Turn each text into a list of numbers that captures its meaning."""
-        vectors = []
-        for i in range(0, len(texts), _EMBED_BATCH):
-            batch = [t[:_EMBED_MAX_CHARS] for t in texts[i:i + _EMBED_BATCH]]
-            try:
-                client = self._client()
-                with self._budget.spend(EMBEDDING_MODEL, _most_tokens(*batch)) as used:
-                    reply = client.embeddings.create(model=EMBEDDING_MODEL, input=batch)
-                    used(reply.usage.prompt_tokens)
-            except openai.OpenAIError as e:
-                raise _friendly(e) from e
-            vectors += [d.embedding for d in sorted(reply.data, key=lambda d: d.index)]
-        return vectors
+        """Turn each text into a list of numbers that captures its meaning. Send about
+        100 at a time: OpenAI limits how much one request can hold."""
+        texts = [t[:_EMBED_MAX_CHARS] for t in texts]
+        try:
+            client = self._client()
+            with self._budget.spend(EMBEDDING_MODEL, _most_tokens(*texts)) as used:
+                reply = client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
+                used(reply.usage.prompt_tokens)
+        except openai.OpenAIError as e:
+            raise _friendly(e) from e
+        return [d.embedding for d in sorted(reply.data, key=lambda d: d.index)]
 
     def answer(self, question: str, sources: list[str]) -> Draft:
         numbered = "\n\n".join(f"[Source {i}]\n{text}" for i, text in enumerate(sources, 1))
