@@ -1,0 +1,23 @@
+# Local database for development. Start: docker compose up -d
+# This password is for your own machine only. Never reuse it for a deployed database.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: docmind
+      POSTGRES_PASSWORD: docmind
+      POSTGRES_DB: docmind
+    ports:
+      # 5433 avoids clashing with any Postgres already on 5432.
+      # 127.0.0.1 means only this computer can connect.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - docmind_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docmind -d docmind -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  docmind_data:
