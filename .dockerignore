@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies is needed, and secrets must never get in.
+*
+!requirements.txt
+!rag_engine.py
+!docmind
+!frontend
+**/__pycache__
+frontend/node_modules
+frontend/dist

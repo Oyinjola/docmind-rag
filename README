@@ -1,55 +1,99 @@
-# DocMind — RAG Document Q&A System
+# DocMind
 
-A Retrieval-Augmented Generation (RAG) system built from scratch. Ingests documents, chunks and embeds them with a custom TF-IDF vectorizer (no vector DB needed), retrieves relevant passages via cosine similarity, and generates grounded answers using GPT-4o-mini.
+Ask questions about your PDFs. Every answer cites the exact passage it came from, and clicking a citation opens the PDF with that passage highlighted.
 
-## Features
-- **Custom TF-IDF vectorizer** — no sklearn, pure NumPy
-- **Overlapping text chunking** — sentence-boundary aware, configurable chunk size
-- **Cosine similarity search** — in-memory vector index
-- **Multi-turn conversation** — maintains context across follow-up questions
-- **Source attribution** — every answer cites which document it came from
-- **Retrieved chunk inspection** — see exactly which passages informed the answer
-- **Works demo-mode** without API key (shows retrieved context)
+## How it works
 
-## Setup
+1. **Upload:** the server reads each page's text and where every character sits, then splits it into chunks of up to 120 words.
+2. **Search:** finds the 8 most relevant chunks by words (TF-IDF, written from scratch in `rag_engine.py`), by meaning (OpenAI embeddings and pgvector), or both combined.
+3. **Answer:** the model answers only from those chunks and must quote its source.
+4. **Check the quote:** the server looks for each quote in the PDF. If it isn't there word for word, the citation shows the real source text instead.
 
-```bash
-pip install flask flask-cors numpy
-export OPENAI_API_KEY=sk-...      # optional — app works without it
-python app.py                      # starts API on :5051
-open dashboard.html                # open in browser
-```
+**Built with:** React, Flask, Postgres with pgvector, PDFium, pdf.js and OpenAI.
 
-## Architecture
+## Run it on your computer
+
+You need Python 3.11 or newer, [Node.js 24](https://nodejs.org) and [Docker Desktop](https://www.docker.com/products/docker-desktop/). These commands are for Windows PowerShell. On Mac or Linux, use `python3`, `venv/bin/python` and `cp` instead of `py`, `venv\Scripts\python` and `copy`.
+
+**Set up once:**
 
 ```
-User Query
-    │
-    ▼
-[TF-IDF Embed Query]
-    │
-    ▼
-[Cosine Similarity Search] → Top-K chunks
-    │
-    ▼
-[Build Prompt: system + context + query]
-    │
-    ▼
-[GPT-4o-mini] → Grounded Answer + Source Citations
+py -m venv venv
+venv\Scripts\python -m pip install -r requirements-dev.txt
+copy .env.example .env
+npm install --prefix frontend
 ```
 
-## API Endpoints
+Open `.env` and fill in `OPENAI_API_KEY`, `SECRET_KEY` and `PASSCODE`. The file explains each one.
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/ingest` | `{"text": "...", "filename": "notes.txt"}` |
-| POST | `/api/query`  | `{"question": "...", "top_k": 4}` |
-| GET  | `/api/stats`  | Chunk count, vocab size, history turns |
-| POST | `/api/reset`  | Clear conversation history |
-| DELETE | `/api/documents` | Clear all indexed documents |
+**Start it:**
 
-## Key Design Decisions
-- **No external vector DB** (Pinecone, Weaviate etc.) — pure NumPy for portability
-- **Re-fits vectorizer** on each new document for incremental indexing
-- **Overlap chunking** ensures context isn't lost at chunk boundaries
-- **Prompt grounding** — system prompt instructs model to cite only provided context
+```
+docker compose up -d --wait
+venv\Scripts\python -m docmind.db
+venv\Scripts\python -m flask --app docmind.api run --port 5051
+```
+
+In a second terminal:
+
+```
+npm run dev --prefix frontend
+```
+
+Then open http://localhost:5173.
+
+## Put it online
+
+This uses the free plans of [Neon](https://neon.com) for the database and [Render](https://render.com) for the app.
+
+1. **Database:** in Neon, create a project in AWS US East 1 (N. Virginia). Click **Connect**, turn **Connection pooling** off, and copy the connection string.
+2. **App:** in Render, choose **New > Blueprint** and pick this repository. `render.yaml` holds the settings.
+3. **Secrets:** Render asks for three values:
+   - `DATABASE_URL`: the string from Neon
+   - `OPENAI_API_KEY`: your OpenAI key
+   - `PASSCODE`: what people type to get in, at least 8 characters
+4. Open the address Render gives you and enter the passcode.
+
+Render redeploys whenever `main` changes. The free app sleeps after 15 minutes without visitors, so the first visit after that takes about a minute.
+
+## Limits
+
+| Limit | Default | Change it in |
+|---|---|---|
+| OpenAI spending per month | $5 | `MONTHLY_BUDGET_USD` in `.env`, or in Render |
+| Space for everyone's PDFs | 300 MB | `MAX_STORAGE_MB` in `.env`, or in Render |
+| PDF size | 20 MB and 300 pages | `docmind/limits.py` |
+| Documents per person | 20, with 600 pages in total | `docmind/limits.py` |
+| Per person per hour | 20 uploads, 30 questions | `docmind/limits.py` |
+| Wrong passcodes | 30 in 15 minutes, everyone together | `docmind/limits.py` |
+
+Every OpenAI call is counted at its highest possible cost before it's made, and refused if that doesn't fit in what's left. To see this month's spending, run `venv\Scripts\python -m docmind.budget`.
+
+## Tests
+
+The tests never call OpenAI. The first command needs the database running, and uses a separate test database.
+
+```
+venv\Scripts\python -m pytest
+npm test --prefix frontend
+```
+
+## Where things are
+
+| Path | What it does |
+|---|---|
+| `docmind/api.py` | The web API |
+| `docmind/pdf.py`, `docmind/chunking.py` | Read PDFs and split them, keeping positions |
+| `docmind/search.py`, `docmind/answering.py`, `docmind/ai.py` | Search, write answers and check quotes |
+| `docmind/limits.py`, `docmind/budget.py` | Usage limits and the spending cap |
+| `docmind/store.py`, `docmind/db.py`, `docmind/migrations/` | The database |
+| `frontend/` | The React page |
+| `Dockerfile`, `render.yaml` | Run it online |
+| `rag_engine.py` | The original TF-IDF code, used as the search baseline |
+| `app.py`, `index.html` | The original version of the app |
+
+## Current limits
+
+- Scanned PDFs without a text layer can't be read.
+- Each question stands alone. Follow-up questions don't remember the last one.
+- Documents belong to your browser through a cookie. There are no accounts yet.
